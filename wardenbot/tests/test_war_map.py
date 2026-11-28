@@ -15,7 +15,7 @@ from wardenbot.bot import WardenBot
 from wardenbot.config import Config
 from wardenbot.db import Database
 from wardenbot.cogs.war_map import WarMapCog, MapView, map_embed
-from wardenbot.war_map_render import render, region_info, region_name, REGIONS, point
+from wardenbot.war_map_render import render, region_info, region_name, REGIONS, ZONES, point, paint_zones
 
 
 def snapshot():
@@ -162,6 +162,25 @@ def test_renderer_and_region_menu_cover_all_regions():
         old['checked_at'] -= 1000
         assert 'задерживается' in map_embed('able', old, None, 'test').description
     asyncio.run(go())
+
+
+def test_uploaded_zone_geometry_and_live_ownership():
+    assert set(ZONES) == set(REGIONS)
+    assert sum(map(len, ZONES.values())) >= 400
+    zones = ZONES['DeadLandsHex']
+    a, b = zones[0], zones[-1]
+    from wardenbot.war_map_render import HEX_WIDTH, HEX_HEIGHT
+    s = snapshot()
+    s['regions']['DeadLandsHex']['dynamic']['mapItems'] = [
+        {'x': a['x']/HEX_WIDTH, 'y': a['y']/HEX_HEIGHT, 'teamId': 'WARDENS', 'iconType': 56},
+        {'x': b['x']/HEX_WIDTH, 'y': b['y']/HEX_HEIGHT, 'teamId': 'COLONIALS', 'iconType': 45},
+    ]
+    base = Image.new('RGB', (1280, round(1280*3**.5/2)), '#444444')
+    painted = paint_zones(base, s, 'DeadLandsHex', 0, base.width, base.height)
+    first = painted.getpixel((round(a['x']/HEX_WIDTH*base.width), round(a['y']/HEX_HEIGHT*base.height)))
+    last = painted.getpixel((round(b['x']/HEX_WIDTH*base.width), round(b['y']/HEX_HEIGHT*base.height)))
+    assert first[2] > last[2]
+    assert last[1] > first[1]
 
 
 def test_publish_recovers_lost_id_after_restart_and_deleted_message(tmp_path, monkeypatch):

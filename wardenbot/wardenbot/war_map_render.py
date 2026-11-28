@@ -11,13 +11,18 @@ from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFont
 
 ASSETS = Path(__file__).parent / 'assets' / 'war_map'
 REGIONS = json.loads((ASSETS / 'regions.json').read_text(encoding='utf-8'))
+ZONES = json.loads((ASSETS / 'zones.json').read_text(encoding='utf-8'))
 REGION_INDEX = {name.lower().removesuffix('hex'): value for name, value in REGIONS.items()}
 COLORS = {'WARDENS': '#68acff', 'COLONIALS': '#a5bd70', 'NONE': '#eeeeed'}
 BASES = {27, 45, 46, 47, 56, 57, 58}
+ZONE_BASES = {27, 45, 46, 47, 56, 57, 58}
+ZONE_COLORS = {'WARDENS': (85, 155, 219, 135),
+               'COLONIALS': (133, 191, 93, 145),
+               'NONE': (190, 194, 194, 85)}
 NAVY = '#111d2b'
 HEX_WIDTH = 4096 / 10  # 13 columns with 3/4-width pitch, including the naval regions.
 HEX_HEIGHT = HEX_WIDTH * math.sqrt(3) / 2
@@ -55,6 +60,73 @@ def region_box(info):
 def point(info, x, y):
     left, top, _, _ = region_box(info)
     return left + x * HEX_WIDTH, top + y * HEX_HEIGHT
+
+
+@lru_cache(maxsize=1)
+def zone_mask():
+    """The user's exact zone borders aligned with the 4096px world canvas."""
+    with Image.open(ASSETS / 'zones.png') as source:
+        mask = source.convert('L')
+    # The uploaded screenshot covers x=19..1366 and y=0..820 of the map.
+    return mask.transform((4096, round(7 * HEX_HEIGHT)), Image.Transform.AFFINE,
+                          (1347/4096, 0, 19, 0, 820/(7 * HEX_HEIGHT), 0),
+                          resample=Image.Resampling.NEAREST)
+
+
+def paint_zones(image, snapshot, region, header, width, map_height):
+    detailed = region is not None
+    layer = Image.new('RGBA', image.size)
+    mask = zone_mask()
+    for name, data in snapshot['regions'].items():
+        info = region_info(name)
+        if info is None or detailed and name != region:
+            continue
+        left, top, right, bottom = region_box(info)
+        sites = []
+        for item in data['dynamic']['mapItems']:
+            if item.get('iconType') not in ZONE_BASES:
+                continue
+            x, y = item['x'] * HEX_WIDTH, item['y'] * HEX_HEIGHT
+            pixel = mask.getpixel((min(mask.width-1, max(0, round(left+x))),
+                                   min(mask.height-1, max(0, round(top+y)))))
+            sites.append((x, y, item.get('teamId', 'NONE'), pixel))
+        if not sites:
+            continue
+        region_mask = mask.crop((round(left), round(top), round(right), round(bottom)))
+        if detailed:
+            region_mask = region_mask.resize((width, map_height), Image.Resampling.NEAREST)
+            dest = (0, header)
+        else:
+            scale = width / 4096
+            size = (round(HEX_WIDTH * scale), round(HEX_HEIGHT * scale))
+            region_mask = region_mask.resize(size, Image.Resampling.NEAREST)
+            dest = (round(left * scale), round(top * scale) + header)
+        tile = Image.new('RGBA', region_mask.size)
+        vector = ImageDraw.Draw(tile) if detailed else None
+        inside = Image.new('L', region_mask.size)
+        outline = ImageDraw.Draw(inside)
+        h = region_mask.height
+        w = region_mask.width
+        outline.polygon(((0,h/2),(w/4,0),(3*w/4,0),(w,h/2),(3*w/4,h),(w/4,h)),fill=255)
+        for zone in ZONES.get(name, []):
+            # The pixel mask reproduces the supplied borders. The public API
+            # supplies live ownership but does not identify these zone polygons.
+            candidates = [site for site in sites if site[3] == zone['id']]
+            nearest = min(candidates or sites,
+                          key=lambda site: (site[0]-zone['x'])**2 + (site[1]-zone['y'])**2)
+            color = ZONE_COLORS.get(nearest[2], ZONE_COLORS['NONE'])
+            if detailed and len(zone['polygon']) >= 3:
+                points = [(x / HEX_WIDTH * w, y / HEX_HEIGHT * h) for x, y in zone['polygon']]
+                vector.polygon(points, fill=color, outline=(9, 13, 17, 180), width=3)
+            else:
+                tile.paste(color, (0, 0), region_mask.point(
+                    [255 if value == zone['id'] else 0 for value in range(256)]))
+        border = ImageChops.subtract(inside, region_mask.point(
+            [0 if value else 255 for value in range(256)]))
+        # Dark original borders after the colour wash; no source-war colours.
+        tile.paste((9, 13, 17, 155), (0, 0), ImageChops.subtract(inside, border))
+        layer.alpha_composite(tile, dest)
+    return Image.alpha_composite(image.convert('RGBA'), layer).convert('RGB')
 
 
 def _text(draw, xy, text, size, *, anchor=None, fill='white'):
@@ -98,6 +170,7 @@ def render(snapshot, region=None):
     else:
         base = background().crop((0, round(TOP), 4096, round(TOP+7*HEX_HEIGHT)))
     image.paste(base.resize((width, map_height), Image.Resampling.LANCZOS), (0, header))
+    image = paint_zones(image, snapshot, region, header, width, map_height)
     draw = ImageDraw.Draw(image)
     title = region_name(region) if detailed else 'КАРТА ВОЙНЫ'
     _text(draw, (24, 12), title, 29)
@@ -147,7 +220,7 @@ def render(snapshot, region=None):
         x=24+index*220
         draw.rectangle((x,y,x+16,y+16), fill=COLORS[team])
         _text(draw,(x+25,y-2),label,18)
-    _text(draw,(24,y+32),'Контроль объектов · квадрат: база · ромб: победный город · круг: прочие объекты',15)
+    _text(draw,(24,y+32),'Зоны по приложенной карте · цвет: ближайшая база · метки: контроль объектов',15)
     note = 'Foxhole War API · Карта: Siege Camp / Kastow / Sentsu / NoUDerp'
     if detailed and not info:
         note = 'Схема координат: фон нового региона ещё не добавлен · Foxhole War API'

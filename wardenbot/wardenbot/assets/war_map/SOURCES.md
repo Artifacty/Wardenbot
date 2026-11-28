@@ -15,6 +15,14 @@
 - `DejaVuSans.ttf`: DejaVu Sans, bundled for Cyrillic text in slim Docker images.
   Font license: `FONT-LICENSE.txt`.
 - Live data: https://github.com/clapfoot/warapi — only the documented public API.
+- `zones.png` and `zones.json`: boundaries extracted from the unlabeled
+  1374×825 map supplied by the server owner in `image.rar` (28 Nov 2026).
+  The mask stores only local zone IDs, not the old-war colours or background.
+  Its 427 extracted zones cover all 53 known hexes. The geometry is aligned to the
+  4096px canvas by the screenshot's x=19..1366, y=0..820 map bounds.
+  Ownership still comes from the current public API. When several bases share
+  a zone, the nearest one controls its colour; zones without a base use the
+  nearest public town/relic/keep base within the same hex.
 
 The renderer draws ownership markers, not an inferred frontline or unit positions.
 Background art is versioned with the bot. Unknown future regions remain available
