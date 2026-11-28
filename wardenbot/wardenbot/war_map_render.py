@@ -189,12 +189,9 @@ def render(snapshot, region=None):
         meta = region_info(name)
         if detailed and name != region or not detailed and meta is None:
             continue
-        for item in data['dynamic']['mapItems']:
-            if not detailed and item.get('iconType') not in BASES and not item.get('flags', 0) & 1:
-                continue
-            x, y = (item['x']*width, item['y']*map_height) if detailed else (
-                v * width/4096 for v in point(meta, item['x'], item['y']))
-            _marker(draw, x, y+header, item, 7 if detailed else 4)
+        if detailed:
+            for item in data['dynamic']['mapItems']:
+                _marker(draw, item['x']*width, item['y']*map_height+header, item, 7)
         if not detailed:
             x,y = point(meta, .5, .24)
             label = '\n'.join(textwrap.wrap(region_name(name), 18))
@@ -220,7 +217,10 @@ def render(snapshot, region=None):
         x=24+index*220
         draw.rectangle((x,y,x+16,y+16), fill=COLORS[team])
         _text(draw,(x+25,y-2),label,18)
-    _text(draw,(24,y+32),'Зоны по приложенной карте · цвет: ближайшая база · метки: контроль объектов',15)
+    legend = 'Зоны по приложенной карте · цвет: ближайшая база'
+    if detailed:
+        legend += ' · метки: контроль объектов'
+    _text(draw,(24,y+32),legend,15)
     note = 'Foxhole War API · Карта: Siege Camp / Kastow / Sentsu / NoUDerp'
     if detailed and not info:
         note = 'Схема координат: фон нового региона ещё не добавлен · Foxhole War API'
